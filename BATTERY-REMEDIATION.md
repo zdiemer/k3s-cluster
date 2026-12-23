@@ -7,6 +7,11 @@ Context: `zachd-ubuntu-laptop-3` died on 2026-08-13 and an audit of the fleet's
 battery health found that the charge cap and the temperature watchdog were both
 silently inert on most nodes. The code is fixed; the machines are not.
 
+**Status, 2026-12-23:** laptops 3, 4 and 5 are no longer cluster nodes. Only two
+nodes still have a battery: `zachd-ubuntu-laptop` (XPS) and `zachd-ubuntu-laptop-6`.
+The remaining work is tracked in #1 (verify caps and watchdogs on those two) and
+#2 (one source for the battery blocks).
+
 ---
 
 ## 0. Prerequisites
@@ -18,14 +23,10 @@ tailscale ssh root@zachd-ubuntu-laptop-2 true
 # visit the printed https://login.tailscale.com/a/... URL, then re-run
 ```
 
-The scripts in `~/code/selfhosted/scripts/k3s` default `SSH_USER` to `$(id -un)`,
-which is `node` in the claude-workspace pod, and the tailnet only permits `root`.
-**Always export `SSH_USER=root` from the pod** or every remote check silently
-reports `N/A` while still printing a clean-looking report:
-
-```bash
-SSH_USER=root ./debug.sh --all
-```
+The scripts in `~/code/selfhosted/scripts/k3s` ssh as `$SSH_USER`, and the
+tailnet only permits `root`. The claude-workspace chart now sets `SSH_USER=root`
+in the pod, and `debug.sh` reports an unreachable node as `reachable=no` rather
+than a silent `N/A`. Outside the pod, export `SSH_USER=root` yourself.
 
 Get the ntfy token (already minted, write-only `alerts` user):
 
@@ -36,7 +37,7 @@ export NTFY_TOKEN=$(op read "op://homelab/ntfy-battery-watchdog/credential")
 
 ---
 
-## 1. Deploy the battery tooling to the four laptops that still have one
+## 1. Deploy the battery tooling to the two laptops that still have one
 
 `apply-battery.sh` replays the battery blocks from `join-cluster.sh` onto an
 already-joined node. Idempotent; `--check` reports without changing anything.
@@ -44,8 +45,7 @@ already-joined node. Idempotent; `--check` reports without changing anything.
 ```bash
 cd ~/code/k3s-cluster
 
-for n in zachd-ubuntu-laptop zachd-ubuntu-laptop-4 \
-         zachd-ubuntu-laptop-5 zachd-ubuntu-laptop-6; do
+for n in zachd-ubuntu-laptop zachd-ubuntu-laptop-6; do
   echo "=== $n"
   tailscale ssh root@$n "NTFY_TOKEN='$NTFY_TOKEN' bash -s" < apply-battery.sh
 done
@@ -93,75 +93,24 @@ Primary/Custom charge mode), which needs physical access.
 
 ---
 
-## 3. Confirm laptop-4's cap took
+## 3. Retired: laptop-4 and laptop-3
 
-Set to 80 via a privileged pod on 2026-08-14 while it read `Charging` at 96%.
-The write stuck (reads back 80) but the EC hadn't acted yet, so this is unproven.
-
-```bash
-tailscale ssh root@zachd-ubuntu-laptop-4 \
-  'cat /sys/class/power_supply/BAT0/{capacity,status,charge_control_end_threshold}'
-```
-
-Capacity should now be at or near 80. If it's still 96% and `Charging`, the
-Grunt's EC is ignoring the threshold and the node needs the same treatment as
-the Dells — or acceptance that it has no working cap.
-
-Also note: `battery-threshold.service` was installed there by symlink rather than
-`systemctl enable`, so confirm systemd picked it up:
-
-```bash
-tailscale ssh root@zachd-ubuntu-laptop-4 'systemctl is-enabled battery-threshold.service'
-```
+The laptop-4 cap check and the laptop-3 post-mortem that used to be here no longer
+apply: neither machine is a cluster node any more. `git log -p` on this file has
+the old steps if either one comes back.
 
 ---
 
-## 4. laptop-3 post-mortem — do this first when it powers on
-
-The most important single command in this document. `zachd-ubuntu-laptop-3` is a
-2011 MacBook Pro, the same Apple platform as laptop-1, so it is one of the only
-two machines in the fleet that had a **working** battery temperature watchdog.
-It went completely dark — no ARP response on 192.168.4.27 from a wired node on
-the same subnet — which is consistent with a clean `shutdown now`.
-
-If the watchdog fired, the battery reached 55C, which points toward swelling
-rather than away from it.
+## 4. Verify the whole thing end to end
 
 ```bash
-journalctl -b -1 -t battery-watchdog --no-pager
-journalctl -b -1 -p err --no-pager | tail -50
-```
-
-**Before powering it on**, physically check for a bowed bottom case or a
-trackpad that no longer clicks — the classic swollen-cell tells. If either is
-present, do not power it on; remove the battery first.
-
-The node is otherwise expendable: zero PVs, no unique workloads, everything
-rescheduled cleanly, and it's the slowest machine in the fleet
-(i5-2435M, 4 GB, 5400 rpm HDD). Retiring it is a reasonable outcome.
-
-```bash
-kubectl delete node zachd-ubuntu-laptop-3   # clears the stuck Terminating pods
-```
-
-Then drop it from the `candidates:` list in
-`selfhosted/infra/duckdns/values.yaml` — already done for laptop-3, and done for
-laptop-1 on 2026-08-21 when it was retired. A candidate that no longer exists is
-a public ingress outage waiting for the picker to fall through to it.
-
----
-
-## 5. Verify the whole thing end to end
-
-```bash
-SSH_USER=root ~/code/selfhosted/scripts/k3s/debug.sh --all
+~/code/selfhosted/scripts/k3s/debug.sh --all
 ```
 
 Per-node spot check:
 
 ```bash
-for n in zachd-ubuntu-laptop zachd-ubuntu-laptop-4 \
-         zachd-ubuntu-laptop-5 zachd-ubuntu-laptop-6; do
+for n in zachd-ubuntu-laptop zachd-ubuntu-laptop-6; do
   echo "=== $n"
   tailscale ssh root@$n 'systemctl is-enabled battery-watchdog.timer battery-cap-verify.timer; \
      journalctl -t battery-watchdog -t battery-cap-verify -n 3 --no-pager'
@@ -178,6 +127,9 @@ tailscale ssh root@zachd-ubuntu-laptop-6 \
 ---
 
 ## Fleet state as of 2026-08-21
+
+Historical. Of the laptops below, only `zachd-ubuntu-laptop`, `-2` (no battery) and
+`-6` are still nodes as of 2026-12-23.
 
 Battery health is percent of design capacity. "Cap holding" is whether the
 75-80% charge limit is actually in effect, not merely configured.
@@ -207,9 +159,7 @@ this watchdog as a smoke alarm that can only shout.
 ## Known gaps
 
 - `apply-battery.sh` duplicates the battery blocks in `join-cluster.sh`. They
-  were reconciled by hand on 2026-08-14 and will drift. Worth factoring into one
-  sourced file, or folding into `apply-updates.sh` (which already exists for
-  exactly this "replay onto an existing node" purpose).
+  were reconciled by hand on 2026-08-14 and will drift. Tracked in #2.
 - `laptop-6` runs at 76C, the hottest in the fleet, doing real work on WiFi with
   no ethernet. Worth checking its fan and vents while you're in there.
 - ~~`zachd-ubuntu-laptop-1` is a 4 GB 2013 MacBook Air serving as an etcd
@@ -217,5 +167,5 @@ this watchdog as a smoke alarm that can only shout.
   `zachd-ubuntu-2`, an HP EliteDesk 800 G4 Mini and a Minisforum MS-A2 joined as
   servers and both laptop control planes were demoted. laptop-1 was then retired
   from the cluster outright. No laptop is a control plane now.
-- `debug.sh` reports SSH failures as `N/A` rather than an error, so a wrong
-  `SSH_USER` produces a report that looks healthy and is entirely empty.
+- ~~`debug.sh` reports SSH failures as `N/A` rather than an error.~~ Fixed: it
+  now reports `reachable=no`, and the workspace chart sets `SSH_USER=root`.
