@@ -1106,6 +1106,12 @@ else
     SWAPPINESS=0
     SWAP_COMMENT="# No swap — never page out"
 fi
+# Elasticsearch needs a floor, not a ceiling; preserve a larger existing value.
+CURRENT_MAX_MAP_COUNT=$(sysctl -n vm.max_map_count) || exit 1
+[[ "$CURRENT_MAX_MAP_COUNT" =~ ^[0-9]+$ ]] || exit 1
+if [ "$CURRENT_MAX_MAP_COUNT" -lt 262144 ]; then
+    CURRENT_MAX_MAP_COUNT=262144
+fi
 cat > /etc/sysctl.d/99-k3s-node.conf << SYSCTLEOF
 # OOM: use killer rather than panic, kill offender not arbitrary victim
 vm.panic_on_oom=0
@@ -1117,7 +1123,7 @@ vm.swappiness=${SWAPPINESS}
 fs.inotify.max_user_instances=8192
 fs.inotify.max_user_watches=262144
 fs.file-max=1048576
-vm.max_map_count=262144
+vm.max_map_count=${CURRENT_MAX_MAP_COUNT}
 net.core.somaxconn=32768
 net.ipv4.tcp_max_syn_backlog=16384
 net.netfilter.nf_conntrack_max=262144
@@ -1125,7 +1131,43 @@ net.netfilter.nf_conntrack_max=262144
 # Resilience: auto-reboot 10s after kernel panic
 kernel.panic=10
 SYSCTLEOF
-sysctl -p /etc/sysctl.d/99-k3s-node.conf
+sysctl -p /etc/sysctl.d/99-k3s-node.conf || exit 1
+
+# Local attack-surface reduction. Do not change forwarding, rp_filter or IPv6
+# router advertisements: Flannel, Tailscale and LAN IPv6 depend on those.
+cat > /etc/sysctl.d/99-z-k3s-security.conf << 'SECURITYEOF' || exit 1
+kernel.kptr_restrict=2
+kernel.dmesg_restrict=1
+kernel.yama.ptrace_scope=1
+kernel.unprivileged_bpf_disabled=2
+net.core.bpf_jit_harden=2
+fs.protected_hardlinks=1
+fs.protected_symlinks=1
+fs.protected_fifos=2
+fs.protected_regular=2
+fs.suid_dumpable=0
+kernel.randomize_va_space=2
+net.ipv4.conf.all.accept_redirects=0
+net.ipv4.conf.default.accept_redirects=0
+net.ipv4.conf.*.accept_redirects=0
+net.ipv4.conf.all.send_redirects=0
+net.ipv4.conf.default.send_redirects=0
+net.ipv4.conf.*.send_redirects=0
+net.ipv6.conf.all.accept_redirects=0
+net.ipv6.conf.default.accept_redirects=0
+net.ipv6.conf.*.accept_redirects=0
+SECURITYEOF
+# systemd-sysctl expands interface globs and re-applies them for new interfaces.
+# Apply this file only; do not reload unrelated network configuration.
+/usr/lib/systemd/systemd-sysctl /etc/sysctl.d/99-z-k3s-security.conf || exit 1
+
+# Host crash dumps can retain credentials. This does not remove existing dumps.
+mkdir -p /etc/systemd/coredump.conf.d || exit 1
+cat > /etc/systemd/coredump.conf.d/90-k3s-no-host-coredumps.conf << 'COREEOF' || exit 1
+[Coredump]
+Storage=none
+ProcessSizeMax=0
+COREEOF
 
 # --- File descriptor & process limits ---
 echo "Setting nofile/nproc limits..."
@@ -1277,7 +1319,8 @@ if [ "$NODE_ROLE" = "server" ]; then
     esac
 
     mkdir -p /etc/rancher/k3s
-    touch /etc/rancher/k3s/config.yaml
+    (umask 077; touch /etc/rancher/k3s/config.yaml) || exit 1
+    chmod 600 /etc/rancher/k3s/config.yaml || exit 1
     if [ -n "$CP_CONFIG" ]; then
         while IFS= read -r cfgline; do
             [ -n "$cfgline" ] || continue
