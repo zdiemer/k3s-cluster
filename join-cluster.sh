@@ -536,6 +536,36 @@ Restart=always
 RestartSec=5s
 NMRSTEOF
 
+# Restart= only covers NetworkManager exiting on its own. It does nothing when
+# systemd itself stops the unit, and NetworkManager has BindsTo=dbus.service:
+# when dbus goes down, systemd stops NetworkManager as part of the same
+# transaction and never starts it again. On 2026-12-24 an OOM killed
+# dbus-daemon on zachd-ubuntu-3 this way; NM stayed down, the DHCP lease ran
+# out two hours later and the node went NotReady. Upholds= (systemd >= 249)
+# starts NM again whenever it is inactive while multi-user.target is active.
+# To stop NM on purpose, use `systemctl mask --runtime --now NetworkManager`.
+mkdir -p /etc/systemd/system/multi-user.target.d
+cat > /etc/systemd/system/multi-user.target.d/uphold-networkmanager.conf << 'NMUPEOF'
+[Unit]
+Upholds=NetworkManager.service
+NMUPEOF
+
+# Never let NetworkManager manage the pod interfaces. When NM restarts (and
+# the drop-ins above make that more likely) it tears down devices it manages:
+# on 2026-12-17 a netplan apply on zachd-ubuntu-5 detached every pod veth from
+# cni0. Written before k3s is installed, so there are no pod interfaces yet.
+# Same content as selfhosted/infra/node-configuration, which covers nodes
+# that joined before this was added.
+mkdir -p /etc/NetworkManager/conf.d
+cat > /etc/NetworkManager/conf.d/90-selfhosted-k8s-unmanaged.conf << 'NMUNEOF'
+# Managed by selfhosted/infra/node-configuration
+[keyfile]
+unmanaged-devices=interface-name:cni0;interface-name:flannel*;interface-name:veth*
+NMUNEOF
+if systemctl is-active --quiet NetworkManager; then
+    nmcli general reload conf || true
+fi
+
 # tailscaled has the same exposure: default Restart=on-failure, but the
 # dbus-cascade SIGTERMs cause a clean exit (or leave the process alive
 # but stalled with "subscriber slow Xm elapsed" / DNS timeouts seen on
@@ -1113,9 +1143,14 @@ if [ "$CURRENT_MAX_MAP_COUNT" -lt 262144 ]; then
     CURRENT_MAX_MAP_COUNT=262144
 fi
 cat > /etc/sysctl.d/99-k3s-node.conf << SYSCTLEOF
-# OOM: use killer rather than panic, kill offender not arbitrary victim
+# OOM: use the killer rather than panic, and let it pick the victim by
+# oom_score (the biggest consumer, adjusted by oom_score_adj). The previous
+# oom_kill_allocating_task=1 killed whichever task happened to be allocating:
+# on 2026-12-24 that was dbus-daemon on zachd-ubuntu-3, which took
+# NetworkManager down with it and left the node without IPv4 once its DHCP
+# lease ran out two hours later.
 vm.panic_on_oom=0
-vm.oom_kill_allocating_task=1
+vm.oom_kill_allocating_task=0
 ${SWAP_COMMENT}
 vm.swappiness=${SWAPPINESS}
 

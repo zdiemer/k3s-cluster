@@ -97,9 +97,14 @@ ISCSIOOMEOF
 # ------------------------------------------------------------------------------
 echo "--- Step 1: Kernel sysctls ---"
 cat > /etc/sysctl.d/99-k3s-node.conf << 'SYSCTLEOF'
-# OOM: use killer rather than panic, kill offender not arbitrary victim
+# OOM: use the killer rather than panic, and let it pick the victim by
+# oom_score (the biggest consumer, adjusted by oom_score_adj). The previous
+# oom_kill_allocating_task=1 killed whichever task happened to be allocating:
+# on 2026-12-24 that was dbus-daemon on zachd-ubuntu-3, which took
+# NetworkManager down with it and left the node without IPv4 once its DHCP
+# lease ran out two hours later.
 vm.panic_on_oom=0
-vm.oom_kill_allocating_task=1
+vm.oom_kill_allocating_task=0
 # No swap
 vm.swappiness=0
 
@@ -123,6 +128,40 @@ kernel.panic=10
 SYSCTLEOF
 sysctl -p /etc/sysctl.d/99-k3s-node.conf >/dev/null
 echo "[OK] Applied sysctls."
+
+# ------------------------------------------------------------------------------
+# 1b. NetworkManager stays up (same drop-ins as join-cluster.sh)
+# ------------------------------------------------------------------------------
+# Restart=always covers NM exiting on its own; Upholds= covers systemd stopping
+# it because dbus went away (BindsTo=dbus.service), which is what left
+# zachd-ubuntu-3 without IPv4 on 2026-12-24. See join-cluster.sh for the full
+# story. Nothing here restarts NetworkManager: the unmanaged-devices file is
+# applied with `nmcli general reload conf`, and the drop-ins only need a
+# daemon-reload.
+echo "--- Step 1b: NetworkManager always-up ---"
+mkdir -p /etc/systemd/system/NetworkManager.service.d /etc/systemd/system/multi-user.target.d /etc/NetworkManager/conf.d
+cat > /etc/systemd/system/NetworkManager.service.d/restart.conf << 'NMRSTEOF'
+[Service]
+Restart=always
+RestartSec=5s
+NMRSTEOF
+cat > /etc/systemd/system/multi-user.target.d/uphold-networkmanager.conf << 'NMUPEOF'
+[Unit]
+Upholds=NetworkManager.service
+NMUPEOF
+NM_UNMANAGED=/etc/NetworkManager/conf.d/90-selfhosted-k8s-unmanaged.conf
+NM_UNMANAGED_CONTENT='# Managed by selfhosted/infra/node-configuration
+[keyfile]
+unmanaged-devices=interface-name:cni0;interface-name:flannel*;interface-name:veth*'
+if [ "$(cat "$NM_UNMANAGED" 2>/dev/null)" != "$NM_UNMANAGED_CONTENT" ]; then
+    printf '%s\n' "$NM_UNMANAGED_CONTENT" > "$NM_UNMANAGED"
+    chmod 0644 "$NM_UNMANAGED"
+    if systemctl is-active --quiet NetworkManager; then
+        nmcli general reload conf
+    fi
+fi
+systemctl daemon-reload
+echo "[OK] NetworkManager drop-ins in place."
 
 # ------------------------------------------------------------------------------
 # 2. nofile/nproc limits
