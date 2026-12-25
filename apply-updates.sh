@@ -338,6 +338,20 @@ if [ -n "$K3S_SERVICE" ]; then
             sed -i -E "s|(ExecStart=/usr/local/bin/k3s)|\1 '--kubelet-arg=container-log-max-size=10Mi' '--kubelet-arg=container-log-max-files=3'|" "$UNIT_FILE"
             UNIT_CHANGED=true
         fi
+        # Image GC by age: without it unused images are removed only above
+        # 85% disk. A kubelet config drop-in, not a kubelet-arg: there is no
+        # --image-maximum-gc-age flag, and passing one stops the kubelet.
+        # Same file as join-cluster.sh writes.
+        IMGGC_FILE=/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/50-image-gc.conf
+        IMGGC_WANT='# Remove images unused for a week, regardless of disk usage.
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+imageMaximumGCAge: 168h'
+        if [ "$(cat "$IMGGC_FILE" 2>/dev/null)" != "$IMGGC_WANT" ]; then
+            mkdir -p "$(dirname "$IMGGC_FILE")"
+            printf '%s\n' "$IMGGC_WANT" > "$IMGGC_FILE"
+            UNIT_CHANGED=true
+        fi
         if [ "$UNIT_CHANGED" = true ]; then
             echo "Updated $UNIT_FILE. Reloading + restarting $K3S_SERVICE..."
             systemctl daemon-reload
