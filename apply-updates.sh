@@ -338,6 +338,19 @@ if [ -n "$K3S_SERVICE" ]; then
             sed -i -E "s|(ExecStart=/usr/local/bin/k3s)|\1 '--kubelet-arg=container-log-max-size=10Mi' '--kubelet-arg=container-log-max-files=3'|" "$UNIT_FILE"
             UNIT_CHANGED=true
         fi
+        # Image GC by age: without it unused images are removed only above
+        # 85% disk. A drop-in, so the unit's ExecStart is not edited.
+        # `kubelet-arg+` appends to config.yaml's kubelet-arg instead of
+        # replacing it. Same file as join-cluster.sh writes.
+        IMGGC_FILE=/etc/rancher/k3s/config.yaml.d/50-image-gc.yaml
+        IMGGC_WANT='# Remove images unused for a week, regardless of disk usage.
+kubelet-arg+:
+  - "image-maximum-gc-age=168h"'
+        if [ "$(cat "$IMGGC_FILE" 2>/dev/null)" != "$IMGGC_WANT" ]; then
+            mkdir -p /etc/rancher/k3s/config.yaml.d
+            printf '%s\n' "$IMGGC_WANT" > "$IMGGC_FILE"
+            UNIT_CHANGED=true
+        fi
         if [ "$UNIT_CHANGED" = true ]; then
             echo "Updated $UNIT_FILE. Reloading + restarting $K3S_SERVICE..."
             systemctl daemon-reload

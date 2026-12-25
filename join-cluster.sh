@@ -1372,6 +1372,18 @@ if [ "$NODE_ROLE" = "server" ]; then
     fi
 fi
 
+# --- Image garbage collection by age ---
+# The kubelet otherwise removes unused images only above 85% disk, trimming to
+# 80%. Every talaria-scraper deploy leaves a 2.2 GB image behind, so the
+# 116 GB nodes sat at 82-84% indefinitely with ~45 GB of dead versions.
+# `kubelet-arg+` appends to, rather than replaces, config.yaml's kubelet-arg.
+mkdir -p /etc/rancher/k3s/config.yaml.d
+cat > /etc/rancher/k3s/config.yaml.d/50-image-gc.yaml << 'IMGGCEOF'
+# Remove images unused for a week, regardless of disk usage.
+kubelet-arg+:
+  - "image-maximum-gc-age=168h"
+IMGGCEOF
+
 echo "Downloading and running the K3s installation script..."
 if [ "$NODE_ROLE" = "server" ]; then
     curl -sfL https://get.k3s.io | \
