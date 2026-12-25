@@ -1376,12 +1376,16 @@ fi
 # The kubelet otherwise removes unused images only above 85% disk, trimming to
 # 80%. Every talaria-scraper deploy leaves a 2.2 GB image behind, so the
 # 116 GB nodes sat at 82-84% indefinitely with ~45 GB of dead versions.
-# `kubelet-arg+` appends to, rather than replaces, config.yaml's kubelet-arg.
-mkdir -p /etc/rancher/k3s/config.yaml.d
-cat > /etc/rancher/k3s/config.yaml.d/50-image-gc.yaml << 'IMGGCEOF'
+# imageMaximumGCAge exists only in KubeletConfiguration: there is no
+# --image-maximum-gc-age flag, and passing one as a kubelet-arg stops the
+# kubelet from starting. k3s runs the kubelet with --config-dir pointing here,
+# keeps other files in it across restarts, and CLI flags still win.
+mkdir -p /var/lib/rancher/k3s/agent/etc/kubelet.conf.d
+cat > /var/lib/rancher/k3s/agent/etc/kubelet.conf.d/50-image-gc.conf << 'IMGGCEOF'
 # Remove images unused for a week, regardless of disk usage.
-kubelet-arg+:
-  - "image-maximum-gc-age=168h"
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+imageMaximumGCAge: 168h
 IMGGCEOF
 
 echo "Downloading and running the K3s installation script..."
