@@ -405,8 +405,14 @@ echo "--- Step 4: Resource Calculation ---"
 CPU_CORES=$(nproc)
 TOTAL_MEM_GB=$(awk '/MemTotal/ {printf "%.0f", $2/1024/1024}' /proc/meminfo)
 
-LIMIT_BY_CPU=$((CPU_CORES * 10))
-LIMIT_BY_RAM=$((TOTAL_MEM_GB * 10))
+# Every node also runs a fixed set of DaemonSet pods whatever its size: k3s's
+# svclb pod per LoadBalancer service, node-exporter, CSI node plugins (17 of
+# them on 2026-12-26). Ten per core with no allowance for those filled a 4-core
+# node at 40 with only 23 real workloads; zachd-ubuntu-1 hit it and the
+# workspace's co-located jobs stopped scheduling. It now runs at 60.
+DAEMONSET_HEADROOM=20
+LIMIT_BY_CPU=$((CPU_CORES * 10 + DAEMONSET_HEADROOM))
+LIMIT_BY_RAM=$((TOTAL_MEM_GB * 10 + DAEMONSET_HEADROOM))
 
 RECOMMENDED_PODS=$LIMIT_BY_CPU
 if [ "$LIMIT_BY_RAM" -lt "$RECOMMENDED_PODS" ]; then
