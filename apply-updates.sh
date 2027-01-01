@@ -115,7 +115,9 @@ fs.file-max=1048576
 vm.max_map_count=262144
 net.core.somaxconn=32768
 net.ipv4.tcp_max_syn_backlog=16384
-net.netfilter.nf_conntrack_max=262144
+# nf_conntrack_max is kube-proxy's: it sets 32768 per core (at least 131072)
+# once the module loads, after boot's sysctl pass. A value here only ever took
+# effect on a live reload, and lowered it (zachd-ubuntu-4, 2027-01-01).
 
 # QUIC/UDP receive buffer — cloudflared wants ~7MB and warns on every start
 # that it could not get it. Throughput nit only, but the default is far below
