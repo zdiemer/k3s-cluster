@@ -1167,7 +1167,9 @@ fs.file-max=1048576
 vm.max_map_count=${CURRENT_MAX_MAP_COUNT}
 net.core.somaxconn=32768
 net.ipv4.tcp_max_syn_backlog=16384
-net.netfilter.nf_conntrack_max=262144
+# nf_conntrack_max is kube-proxy's: it sets 32768 per core (at least 131072)
+# once the module loads, after boot's sysctl pass. A value here only ever took
+# effect on a live reload, and lowered it (zachd-ubuntu-4, 2027-01-01).
 
 # Resilience: auto-reboot 10s after kernel panic
 kernel.panic=10
@@ -1727,7 +1729,7 @@ echo "Configuring journald storage limits..."
 mkdir -p /etc/systemd/journald.conf.d
 cat > /etc/systemd/journald.conf.d/size-limit.conf << 'JRNLEOF'
 [Journal]
-SystemMaxUse=200M
+SystemMaxUse=500M
 JRNLEOF
 systemctl restart systemd-journald
 
