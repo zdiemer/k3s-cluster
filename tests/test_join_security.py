@@ -104,17 +104,5 @@ class NetworkManagerUpTests(unittest.TestCase):
         self.assertNotIn('nmcli', calls)
 
 
-class ApplyUpdatesParityTests(unittest.TestCase):
-    """apply-updates.sh replays join-cluster.sh onto joined nodes; keep them in step."""
-
-    def test_apply_updates_carries_the_same_oom_and_nm_settings(self):
-        text = (SCRIPT.parent / 'apply-updates.sh').read_text()
-        self.assertIn('vm.oom_kill_allocating_task=0', text)
-        self.assertNotIn('vm.oom_kill_allocating_task=1', text)
-        self.assertIn('Upholds=NetworkManager.service', text)
-        self.assertIn(NetworkManagerUpTests.UNMANAGED, text)
-        self.assertNotIn('systemctl restart NetworkManager', text)
-
-
 if __name__ == '__main__':
     unittest.main()

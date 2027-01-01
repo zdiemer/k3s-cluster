@@ -3,6 +3,11 @@
 # ==============================================================================
 # Kubernetes Node Setup Script
 # ==============================================================================
+# SUPERSEDED (selfhosted #397): bootstrap.sh here, then selfhosted's
+# ansible/join.sh <node> from the workspace, which takes every answer this
+# script asks for from the Ansible inventory. Kept only as a fallback until a
+# re-imaged node has joined the new way; don't add to it.
+#
 # Run this script on new machines to join them to the cluster.
 # Supports joining as either a worker (agent) or control plane (server) node.
 # Requires root privileges (run with sudo).
@@ -46,7 +51,7 @@ echo "==========================================================================
 echo ""
 
 # ------------------------------------------------------------------------------
-# Shared: iSCSI initiator setup (mirrored in apply-updates.sh)
+# Shared: iSCSI initiator setup
 # ------------------------------------------------------------------------------
 # Called from Step 7, after open-iscsi is installed. Idempotent.
 configure_iscsi_initiator() {
